@@ -17,12 +17,10 @@ namespace GameMaker_Mobiler.Services;
 public class ApkBuilder
 {
     private readonly Action<string, bool>? _log;
-    private readonly string _baseDir;
 
     public ApkBuilder(Action<string, bool>? log = null)
     {
         _log = log;
-        _baseDir = AppDomain.CurrentDomain.BaseDirectory;
     }
 
     private void Log(string message, bool isError = false) => _log?.Invoke(message, isError);
@@ -131,15 +129,13 @@ public class ApkBuilder
         IProgress<(int Percent, string Message)> progress,
         CancellationToken cancellationToken)
     {
-        var safeAppName = SanitizeFileName(appName);
-
         Log("开始构建 APK...");
 
         progress.Report((5, "准备工作目录..."));
         using var tempDir = new TempDirectory();
 
         progress.Report((10, "复制模板 APK..."));
-        var unsignedApk = Path.Combine(tempDir.Path, $"{safeAppName}_unsigned.apk");
+        var unsignedApk = Path.Combine(tempDir.Path, "unsigned.apk");
 
         progress.Report((20, "使用 Apktool 解包并注入资源..."));
         await BuildWithApktoolAsync(
@@ -196,7 +192,7 @@ public class ApkBuilder
     {
         var toolsDir = RuntimePaths.ToolsDirectory;
         var apktoolJar = Path.Combine(toolsDir, "apktool_3.0.3.jar");
-        var javaExe = PreparePortableJava(toolsDir);
+        var javaExe = Path.Combine(toolsDir, "jre", "bin", "java.exe");
 
         if (!File.Exists(apktoolJar))
         {
@@ -208,16 +204,21 @@ public class ApkBuilder
             throw new FileNotFoundException("未找到项目自带 JRE。", javaExe);
         }
 
-        var workingApk = Path.Combine(Path.GetDirectoryName(outputApkPath)!, "apktool-input.apk");
-        var decodedDirectory = Path.Combine(Path.GetDirectoryName(outputApkPath)!, "apktool-project");
+        // AAPT2 on Windows can misread non-ASCII absolute paths. Keep the
+        // working directory local to each process and pass relative filenames.
+        var workDir = Path.GetDirectoryName(outputApkPath)!;
+        const string workingApk = "apktool-input.apk";
+        const string projectName = "apktool-project";
+        var decodedDirectory = Path.Combine(workDir, projectName);
 
-        CreateApktoolInputApk(templateApkPath, workingApk);
+        CreateApktoolInputApk(templateApkPath, Path.Combine(workDir, workingApk));
 
-        Log($"Apktool 解包: {Path.GetFileName(workingApk)}");
+        Log($"Apktool 解包: {workingApk}");
         await RunJavaToolAsync(
             javaExe,
             apktoolJar,
-            new[] { "d", "-f", "-o", decodedDirectory, workingApk },
+            workDir,
+            new[] { "d", "-f", "-o", projectName, workingApk },
             cancellationToken);
 
         var manifestPath = Path.Combine(decodedDirectory, "AndroidManifest.xml");
@@ -247,7 +248,8 @@ public class ApkBuilder
         await RunJavaToolAsync(
             javaExe,
             apktoolJar,
-            new[] { "b", "-f", "--no-crunch", "-o", outputApkPath, decodedDirectory },
+            workDir,
+            new[] { "b", "-f", "--no-crunch", "-o", Path.GetFileName(outputApkPath), projectName },
             cancellationToken);
         Log("Apktool 构建完成。");
     }
@@ -484,12 +486,14 @@ public class ApkBuilder
     private async Task RunJavaToolAsync(
         string javaExe,
         string jarPath,
+        string workingDirectory,
         IEnumerable<string> arguments,
         CancellationToken cancellationToken)
     {
         var psi = new ProcessStartInfo
         {
             FileName = javaExe,
+            WorkingDirectory = workingDirectory,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -2111,18 +2115,18 @@ public class ApkBuilder
 
         if (!File.Exists(zipalignExe))
         {
-            Log("zipalign 未找到，跳过对齐步骤");
-            return;
+            throw new FileNotFoundException("未找到 APK 对齐工具 zipalign。", zipalignExe);
         }
 
         var tempFile = apkPath + ".aligned";
         var psi = new ProcessStartInfo
         {
             FileName = zipalignExe,
+            WorkingDirectory = Path.GetDirectoryName(apkPath)!,
             // -p: 将未压缩的 .so 文件对齐到 4096 字节页面边界（Android mmap 要求）
             // -f: 强制覆盖输出
             // 4: 常规资源 4 字节对齐
-            Arguments = $"-f -p 4 \"{apkPath}\" \"{tempFile}\"",
+            ArgumentList = { "-f", "-p", "4", Path.GetFileName(apkPath), Path.GetFileName(tempFile) },
             CreateNoWindow = true,
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -2157,44 +2161,31 @@ public class ApkBuilder
         var stderr = await stderrTask;
 
         if (process.ExitCode != 0)
-        {
-            Log($"zipalign 警告: {stderr}", isError: true);
-            if (File.Exists(tempFile))
-            {
-                File.Delete(apkPath);
-                File.Move(tempFile, apkPath);
-            }
-        }
-        else
-        {
-            File.Delete(apkPath);
-            File.Move(tempFile, apkPath);
-            Log("APK 对齐完成");
-        }
+            throw new InvalidOperationException($"APK 对齐失败 ({process.ExitCode}): {stderr}\n{stdout}");
+
+        File.Move(tempFile, apkPath, overwrite: true);
+        Log("APK 对齐完成");
     }
 
     private async Task SignApkAsync(string apkPath, CancellationToken cancellationToken)
     {
         var toolsDirFull = RuntimePaths.ToolsDirectory;
 
-        var javaExe = PreparePortableJava(toolsDirFull);
+        var javaExe = Path.Combine(toolsDirFull, "jre", "bin", "java.exe");
         var apksignerJar = Path.Combine(toolsDirFull, "apksigner.jar");
         var keystorePath = Path.Combine(toolsDirFull, "w.jks");
 
         if (!File.Exists(javaExe))
         {
-            Log($"JRE 未找到或无法准备: {javaExe}，跳过签名", true);
-            return;
+            throw new FileNotFoundException("未找到项目自带 JRE。", javaExe);
         }
         if (!File.Exists(apksignerJar))
         {
-            Log($"apksigner 未找到: {apksignerJar}，跳过签名", true);
-            return;
+            throw new FileNotFoundException("未找到 apksigner。", apksignerJar);
         }
         if (!File.Exists(keystorePath))
         {
-            Log($"签名证书未找到: {keystorePath}，跳过签名", true);
-            return;
+            throw new FileNotFoundException("未找到 APK 签名证书。", keystorePath);
         }
 
         Log("开始签名 APK...");
@@ -2232,15 +2223,23 @@ public class ApkBuilder
         using var process = Process.Start(psi);
         if (process == null) throw new InvalidOperationException("无法启动 apksigner");
 
-        await process.WaitForExitAsync(cancellationToken);
-
-        var stdout = await process.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderr = await process.StandardError.ReadToEndAsync(cancellationToken);
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            throw;
+        }
+        await stdoutTask;
+        var stderr = await stderrTask;
 
         if (process.ExitCode == 0)
         {
-            File.Delete(apkPath);
-            File.Move(signedApkPath, apkPath);
+            File.Move(signedApkPath, apkPath, overwrite: true);
             Log("APK 签名成功");
         }
         else
@@ -2253,80 +2252,6 @@ public class ApkBuilder
             Log($"APK 签名失败: {stderr}", true);
             throw new InvalidOperationException($"APK 签名失败: {stderr}");
         }
-    }
-
-    private string PreparePortableJava(string toolsDir)
-    {
-        var sourceJre = Path.Combine(toolsDir, "jre");
-        var sourceJava = Path.Combine(sourceJre, "bin", "java.exe");
-        if (!File.Exists(sourceJava))
-        {
-            return sourceJava;
-        }
-
-        var cacheRoot = Path.Combine(Path.GetTempPath(), "GameMaker-Mobiler", "jre");
-        var cacheJre = Path.Combine(cacheRoot, "runtime");
-        var cacheJava = Path.Combine(cacheJre, "bin", "java.exe");
-        var markerPath = Path.Combine(cacheRoot, "source.marker");
-        var sourceMarker = GetDirectoryFingerprint(sourceJre);
-
-        try
-        {
-            if (!File.Exists(cacheJava) ||
-                !string.Equals(
-                    File.Exists(markerPath) ? File.ReadAllText(markerPath) : null,
-                    sourceMarker,
-                    StringComparison.Ordinal))
-            {
-                if (Directory.Exists(cacheJre))
-                {
-                    Directory.Delete(cacheJre, recursive: true);
-                }
-
-                Directory.CreateDirectory(cacheRoot);
-                CopyDirectoryVerbatim(sourceJre, cacheJre);
-                File.WriteAllText(markerPath, sourceMarker, Encoding.UTF8);
-            }
-
-            return cacheJava;
-        }
-        catch (Exception ex)
-        {
-            Log($"便携 JRE 准备失败，将尝试直接使用 Tools\\jre: {ex.Message}", true);
-            return sourceJava;
-        }
-    }
-
-    private static string GetDirectoryFingerprint(string directory)
-    {
-        var files = Directory
-            .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase);
-
-        using var sha256 = SHA256.Create();
-        using var stream = new MemoryStream();
-        using var writer = new StreamWriter(stream, Encoding.UTF8, leaveOpen: true);
-
-        foreach (var file in files)
-        {
-            var info = new FileInfo(file);
-            writer.Write(file);
-            writer.Write('|');
-            writer.Write(info.Length);
-            writer.Write('|');
-            writer.Write(info.LastWriteTimeUtc.Ticks);
-            writer.WriteLine();
-        }
-
-        writer.Flush();
-        return Convert.ToHexString(sha256.ComputeHash(stream.ToArray()));
-    }
-
-    private static string SanitizeFileName(string name)
-    {
-        var invalidChars = Path.GetInvalidFileNameChars();
-        var safe = new string(invalidChars.Aggregate(name, (c, ch) => c.Replace(ch, '_')));
-        return string.IsNullOrWhiteSpace(safe) ? "MyGame" : safe.Trim();
     }
 }
 

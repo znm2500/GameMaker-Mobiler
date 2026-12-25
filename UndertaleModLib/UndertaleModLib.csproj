@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>13.0</LangVersion>
     <OutputType>Library</OutputType>
     <!-- AssemblyInfo -->
@@ -78,7 +78,6 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 	  <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
-    <EmbeddedResource Include="gitversion.txt" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Underanalyzer\Underanalyzer.csproj" />
@@ -88,11 +87,8 @@
        <_Parameter1>UndertaleModLibTests</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>
-  <!--A prebuild responsible for creating a git commit name and branch name -->
-  <Target Name="PreBuild" BeforeTargets="PreBuildEvent">
-    <!--Create the gitversion.txt file first, in case any of the later commands fail -->
-    <Exec Command="echo &quot;&quot; &gt; &quot;$(ProjectDir)/gitversion.txt&quot;" IgnoreExitCode="true" />
-
+  <!-- Generate once per target in obj, without modifying the tracked source tree. -->
+  <Target Name="GenerateGitVersion" BeforeTargets="AssignTargetPaths">
     <!--If on Windows check if git is in PATH-->
     <Exec Condition="$([MSBuild]::IsOsPlatform('Windows'))" Command="where /q git" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="ErrorCode" />
@@ -102,7 +98,11 @@
       <GitPath>git</GitPath>
       <GitPath Condition="'$(ErrorCode)'=='1'">$(DevEnvDir)\CommonExtensions\Microsoft\TeamFoundation\Team Explorer\Git\cmd\git</GitPath>
     </PropertyGroup>
-    <!-- Use GitPath and put the git commit name and branch name into gitversion.txt which is an embedded resource-->
-    <Exec Command="( &quot;$(GitPath)&quot; describe --always --dirty &amp;&amp; &quot;$(GitPath)&quot; rev-parse --abbrev-ref HEAD ) &gt; &quot;$(ProjectDir)/gitversion.txt&quot;" IgnoreExitCode="true" />
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="( &quot;$(GitPath)&quot; describe --always --dirty &amp;&amp; &quot;$(GitPath)&quot; rev-parse --abbrev-ref HEAD ) &gt; &quot;$(IntermediateOutputPath)gitversion.txt&quot;" IgnoreExitCode="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)gitversion.txt" LogicalName="UndertaleModLib.gitversion.txt" />
+      <FileWrites Include="$(IntermediateOutputPath)gitversion.txt" />
+    </ItemGroup>
   </Target>
 </Project>

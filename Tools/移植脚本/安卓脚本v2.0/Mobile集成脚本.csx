@@ -414,7 +414,7 @@ QueueGMLFile(Path.Combine(dataPath2, "gml_Object_obj_mobilekey_Step_0.gml"));
 var Mobilekey = Data.GameObjects.ByName("obj_mobilekey");
 Mobilekey.Persistent = true;
 
-importGroup.QueueReplace("gml_Object_mb_cont_mobile_Create_0", MbContMobileCreate);
+importGroup.QueueReplace("gml_Object_mb_cont_mobile_Create_0", PrepareMobileGml(MbContMobileCreate));
 QueueGMLFile(Path.Combine(dataPath3, "gml_Object_mb_cont_mobile_KeyPress_8.gml"));
 QueueGMLFile(Path.Combine(dataPath3, "gml_Object_mb_cont_mobile_Step_0.gml"));
 
@@ -428,7 +428,7 @@ if (obj_world is not null)
     if (addmobilecont)
     {
         importGroup.QueueAppend(Data.Code.ByName("gml_Object_world_Create_0"),
-                               "instance_create_depth(0, 0, 0, mb_cont_mobile);");
+                               PrepareMobileGml("instance_create_depth(0, 0, 0, mb_cont_mobile);"));
         importGroup.Import();
     }
 }
@@ -455,5 +455,5 @@ ScriptMessage("移动端脚本成功运行！\n感谢您的支持！");
 
 void QueueGMLFile(string path)
 {
-    importGroup.QueueReplace(Path.GetFileNameWithoutExtension(path), File.ReadAllText(path));
+    importGroup.QueueReplace(Path.GetFileNameWithoutExtension(path), PrepareMobileGml(File.ReadAllText(path)));
 }

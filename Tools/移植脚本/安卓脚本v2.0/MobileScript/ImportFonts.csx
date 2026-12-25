@@ -17,7 +17,7 @@ string importFolder = Path.Combine(Path.GetDirectoryName(ScriptPath), "MobileFon
 if (importFolder == null)
     throw new ScriptException("The import folder was not set.");
 
-string packagerDirPath = Path.Combine(ExePath, "Packager");
+string packagerDirPath = Path.Combine(Path.GetDirectoryName(FilePath), "Packager");
 string sourcePath = importFolder;
 string searchPattern = "*.png";
 string outName = Path.Combine(packagerDirPath, "atlas.txt");

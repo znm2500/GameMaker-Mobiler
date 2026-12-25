@@ -67,6 +67,26 @@ public sealed class UtmtScriptGlobals
 
     public Action<Action> MainThreadAction { get; }
 
+    // Only apply these substitutions to the bundled control templates. The
+    // compiler resolves built-ins even in branches disabled by a global flag.
+    public string PrepareMobileGml(string source)
+    {
+        if (!Data.IsVersionAtLeast(2, 3))
+        {
+            // These runtimes can set drawing state but cannot query it.
+            source = source.Replace("draw_get_font()", "-1")
+                           .Replace("draw_get_halign()", "fa_left");
+        }
+
+        if (!Data.IsGameMaker2())
+        {
+            source = source.Replace("keyboard_virtual_show(1, 3, 0, 0);", "{}")
+                           .Replace("instance_create_depth(0, 0, 0, ", "instance_create(0, 0, ");
+        }
+
+        return source;
+    }
+
     public void EnsureDataLoaded()
     {
         if (Data is null)

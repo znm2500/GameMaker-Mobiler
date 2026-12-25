@@ -26,7 +26,7 @@ bool noMasksForBasicRectangles = Data.IsVersionAtLeast(2022, 9); // TODO: figure
 
 try
 {
-    string packDir = Path.Combine(ExePath, "Packager");
+    string packDir = Path.Combine(Path.GetDirectoryName(FilePath), "Packager");
     Directory.CreateDirectory(packDir);
 
     string sourcePath = importFolder;

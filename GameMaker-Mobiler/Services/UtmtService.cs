@@ -154,39 +154,35 @@ public sealed class UtmtService
                 _log?.Invoke("未勾选音乐内置：跳过导入所有音乐脚本。", false);
             }
 
-            var templatePath = GetMobileContTemplatePath();
-            if (!File.Exists(templatePath))
-            {
-                throw new FileNotFoundException("Template gml not found", templatePath);
-            }
-
-            var templateContent = await File.ReadAllTextAsync(templatePath, cancellationToken).ConfigureAwait(false);
-            var patchedContent = PatchMobileGlobals(templateContent, addMobileKey, mobileF2, mobileHeal, mobileCn, androidSystemKeyboard, dualControls);
-
-            _log?.Invoke($"写入全局变量配置到 {Path.GetFileName(workingOutputPath)}...", false);
             cancellationToken.ThrowIfCancellationRequested();
-            var mobileControlCode = data.Code.ByName("gml_Object_mb_cont_mobile_Create_0");
-            if (mobileControlCode is null)
+            var mobileControlCode = data.Code?.ByName("gml_Object_mb_cont_mobile_Create_0");
+            if (addMobileKey && mobileControlCode is null)
             {
                 throw new InvalidDataException(
                     "data.win 中不存在 gml_Object_mb_cont_mobile_Create_0。");
             }
 
-            var importGroup = new CodeImportGroup(data)
+            if (mobileControlCode is not null)
             {
-                MainThreadAction = scriptGlobals.MainThreadAction
-            };
-            importGroup.QueueReplace(mobileControlCode, patchedContent);
-            importGroup.Import();
+                if (androidSystemKeyboard && !data.IsGameMaker2())
+                {
+                    androidSystemKeyboard = false;
+                    _log?.Invoke("GMS1 不支持系统键盘，已跳过该选项。", false);
+                }
+
+                var template = await File.ReadAllTextAsync(GetMobileContTemplatePath(), cancellationToken).ConfigureAwait(false);
+                var patched = PatchMobileGlobals(template, addMobileKey, mobileF2, mobileHeal, mobileCn, androidSystemKeyboard, dualControls);
+                _log?.Invoke($"写入全局变量配置到 {Path.GetFileName(workingOutputPath)}...", false);
+                var importGroup = new CodeImportGroup(data) { MainThreadAction = scriptGlobals.MainThreadAction };
+                importGroup.QueueReplace(mobileControlCode, scriptGlobals.PrepareMobileGml(patched));
+                importGroup.Import();
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
-            _log?.Invoke("保存修改后的 data.win...", false);
-            using (var dataWriteStream = new FileStream(
-                       workingOutputPath,
-                       FileMode.Create,
-                       FileAccess.Write,
-                       FileShare.None))
+            if (mobileControlCode is not null || isUte || embedMusicIntoDataWin)
             {
+                _log?.Invoke("保存修改后的 data.win...", false);
+                using var dataWriteStream = File.Create(workingOutputPath);
                 UndertaleIO.Write(dataWriteStream, data);
             }
 

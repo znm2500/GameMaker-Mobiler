@@ -17,6 +17,7 @@ x86/
 [Ll]og/
 [Ll]ogs/
 build-check/
+artifacts/
 
 # Visual Studio cache
 .vs/
