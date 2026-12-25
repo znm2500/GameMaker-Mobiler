@@ -19,6 +19,14 @@ global.add_mobilekey = 1;
 global.Android_System_Keyboard = 0;
 //添加系统键盘
 global.is_ute=0;
+//虚拟按键按640x480设计。记录游戏原本的GUI尺寸，
+//Step事件会按屏幕实际分辨率等比缩放并居中，避免低分辨率游戏里按键被放大、显示不完整；
+//关闭虚拟按键时再恢复游戏原本的GUI尺寸。
+global.mobile_gui_original_width = display_get_gui_width();
+global.mobile_gui_original_height = display_get_gui_height();
+global.mobile_gui_applied = 0;
+global.mobile_gui_display_width = 0;
+global.mobile_gui_display_height = 0;
 if (asset_get_index("font_mubai") >= 0)
     global.joystick_font = asset_get_index("font_mubai");
 else
